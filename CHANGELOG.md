@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0 (2026-12-15)
+
+- `importSubscribers()`, `getImport()`, `undoImport()`: move existing subscribers into TollWall through
+  `POST /v1/imports/subscribers` (SPEC §6.3), with an optional idempotency key.
+
 ## 0.1.0 (2026-12-14)
 
 First release.

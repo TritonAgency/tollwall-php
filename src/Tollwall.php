@@ -20,7 +20,7 @@ use Tollwall\Http\Transport;
  */
 final class Tollwall
 {
-    public const VERSION = '0.1.0';
+    public const VERSION = '0.2.0';
     public const DEFAULT_BASE_URL = 'https://api.tollwall.com';
 
     /** Longest Retry-After the SDK waits for; a longer one is thrown as RateLimitException. */
@@ -120,6 +120,48 @@ final class Tollwall
     }
 
     /**
+     * Moves existing subscribers into TollWall (SPEC §6.3): up to 100 per call, in the key's environment.
+     * Nothing is charged and no webhooks fire. Stripe subscriptions (sub_…) are read from Stripe and adopted;
+     * App Store and Google Play purchases are validated with the store when it is connected, otherwise access
+     * continues as a grant until `expires_at`. Pass the same $idempotencyKey to retry safely.
+     *
+     *     $tollwall->importSubscribers([
+     *         ['app_user_id' => (string) $account['id'],
+     *          'purchases' => [['store' => 'stripe', 'store_transaction_id' => $account['payment_subscription_id']]]],
+     *         ['app_user_id' => 'acct_7', 'entitlements' => [['entitlement' => 'pro', 'expires_at' => null, 'note' => 'comped']]],
+     *     ], 'welcomesign-2027-01-batch-1');
+     *
+     * @param list<array<string, mixed>> $subscribers each { app_user_id, attributes?, purchases?: [{ store,
+     *   store_transaction_id, product_identifier?, expires_at? }], entitlements?: [{ entitlement, expires_at?, note? }], note? }
+     * @return array<mixed> { batch_id, dry_run, environment, counts, items } (see SPEC §6.3)
+     */
+    public function importSubscribers(array $subscribers, ?string $idempotencyKey = null, bool $dryRun = false): array
+    {
+        $headers = $idempotencyKey !== null ? ['Idempotency-Key' => $idempotencyKey] : [];
+        return $this->request('POST', '/v1/imports/subscribers', ['subscribers' => $subscribers, 'dry_run' => $dryRun], $headers);
+    }
+
+    /**
+     * An import batch with one page of its rows.
+     *
+     * @return array<mixed>
+     */
+    public function getImport(string $importId, ?string $action = null): array
+    {
+        return $this->request('GET', '/v1/imports/' . rawurlencode($importId) . ($action !== null ? '?action=' . rawurlencode($action) : ''));
+    }
+
+    /**
+     * Undoes an import batch in TollWall (nothing in any store changes). Call again while `done` is false.
+     *
+     * @return array<mixed>
+     */
+    public function undoImport(string $importId): array
+    {
+        return $this->request('POST', '/v1/imports/' . rawurlencode($importId) . '/undo', []);
+    }
+
+    /**
      * The user signature for an app_user_id: hex(HMAC-SHA256(signing secret, app_user_id)).
      * Hand it to your app after sign-in; the SDKs send it with every call for that id.
      *
@@ -137,11 +179,12 @@ final class Tollwall
 
     /**
      * @param array<string, mixed>|null $body
+     * @param array<string, string> $extraHeaders
      * @return array<mixed>
      */
-    private function request(string $method, string $path, ?array $body = null): array
+    private function request(string $method, string $path, ?array $body = null, array $extraHeaders = []): array
     {
-        $headers = [
+        $headers = $extraHeaders + [
             'Authorization' => 'Bearer ' . $this->secretKey,
             'Accept' => 'application/json',
             'User-Agent' => 'tollwall-php/' . self::VERSION . ' PHP/' . PHP_VERSION,

@@ -104,6 +104,25 @@ http_response_code(200);
 `$tolerance` seconds. `Webhook::constructEvent()` does the same and returns the decoded event, or throws
 `SignatureVerificationException`.
 
+### Moving existing subscribers in
+
+Already billing customers yourself? Push your user ↔ subscription mapping once; nobody is charged again and
+no webhooks fire. Stripe subscriptions are read from your connected Stripe account and kept in sync from then on.
+
+```php
+$result = $tollwall->importSubscribers([
+    ['app_user_id' => 'account_42', 'purchases' => [['store' => 'stripe', 'store_transaction_id' => 'sub_1Abc…']]],
+    ['app_user_id' => 'account_43', 'entitlements' => [['entitlement' => 'pro', 'expires_at' => null, 'note' => 'lifetime']]],
+], idempotencyKey: 'migration-batch-1', dryRun: true);   // look first, then run with dryRun: false
+
+foreach ($result['items'] as $row) {
+    echo $row['app_user_id'], ': ', $row['action'], ' ', $row['message'] ?? '', PHP_EOL;
+}
+// $tollwall->undoImport($result['batch_id']) takes a run back out of TollWall.
+```
+
+Up to 100 subscribers per call. See https://tollwall.com/docs/migrate.
+
 ## Laravel
 
 `config/services.php`:

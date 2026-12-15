@@ -311,4 +311,32 @@ final class ClientTest extends TestCase
         $this->expectException(TollwallException::class);
         (new Tollwall(self::KEY, ['transport' => $http]))->getCustomerInfo('u');
     }
+
+    public function testImportSubscribersSendsTheIdempotencyKeyAndRetriesSafely(): void
+    {
+        $result = ['batch_id' => 'imp_aaaaaaaaaaaaaaaaaaaa', 'dry_run' => false, 'environment' => 'test',
+            'counts' => ['created' => 1, 'updated' => 0, 'unchanged' => 0, 'skipped' => 0, 'conflicts' => 0, 'unmatched' => 0], 'items' => []];
+        $this->http->json(503, ['error' => ['code' => 'internal', 'message' => 'busy']])->json(201, $result);
+        $subs = [['app_user_id' => 'account_42', 'purchases' => [['store' => 'stripe', 'store_transaction_id' => 'sub_123']]]];
+        $out = $this->client()->importSubscribers($subs, 'batch-1');
+        self::assertSame('imp_aaaaaaaaaaaaaaaaaaaa', $out['batch_id']);
+        self::assertCount(2, $this->http->requests);
+        foreach ($this->http->requests as $i => $r) {
+            self::assertSame('POST', $r['method']);
+            self::assertSame('https://api.tollwall.com/v1/imports/subscribers', $r['url']);
+            self::assertSame('batch-1', $r['headers']['Idempotency-Key']);
+            self::assertSame(['subscribers' => $subs, 'dry_run' => false], $this->http->body($i));
+        }
+    }
+
+    public function testGetAndUndoImport(): void
+    {
+        $this->http->json(200, ['id' => 'imp_x', 'items' => []])->json(200, ['id' => 'imp_x', 'status' => 'undone', 'done' => true]);
+        $client = $this->client();
+        self::assertSame('imp_x', $client->getImport('imp_x', 'skipped')['id']);
+        self::assertSame('undone', $client->undoImport('imp_x')['status']);
+        self::assertSame('https://api.tollwall.com/v1/imports/imp_x?action=skipped', $this->http->requests[0]['url']);
+        self::assertSame('https://api.tollwall.com/v1/imports/imp_x/undo', $this->http->requests[1]['url']);
+        self::assertArrayNotHasKey('Idempotency-Key', $this->http->requests[1]['headers']);
+    }
 }
